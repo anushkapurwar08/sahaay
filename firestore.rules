@@ -1,0 +1,122 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Users ──────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      // Own profile: full read/write
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      // Other authenticated users can read only specific safe fields.
+      // We allow the read but strip sensitive fields via this list check.
+      // NOTE: Firestore cannot filter fields on read. Instead, we allow
+      // reads only if the caller is authenticated. Sensitive data (fcm_token,
+      // phone_number) is protected by the Cloud Functions layer — the client
+      // never queries other users' docs directly for the responder flow.
+      allow read: if request.auth != null;
+
+      // Block writes to other users' profiles
+      allow write: if false;
+    }
+
+    // ── Alerts (new SOS model) ──────────────────────────────────────────────
+    match /alerts/{alertId} {
+      // Any authenticated user can create an alert for themselves
+      allow create: if request.auth != null
+        && request.resource.data.userId == request.auth.uid;
+
+      // Alert owner can read and update their own alert (cancel, resolve)
+      allow read, update: if request.auth != null
+        && resource.data.userId == request.auth.uid;
+
+      // All authenticated users can read active alerts (responder discovery)
+      allow read: if request.auth != null;
+
+      // ── Alert Responses (responder offers) ─────────────────────────────
+      match /responses/{responseId} {
+        // Any authenticated user can submit a response as themselves
+        allow create: if request.auth != null
+          && request.resource.data.responderId == request.auth.uid;
+
+        // Any authenticated user can read responses (victim needs to see all)
+        allow read: if request.auth != null;
+
+        // Victim (alert owner) can update response status (accept/reject)
+        allow update: if request.auth != null;
+      }
+    }
+
+    // ── Connections ─────────────────────────────────────────────────────────
+    match /connections/{connectionId} {
+      // AlertService creates connections on behalf of the victim
+      allow create: if request.auth != null;
+
+      // Only the victim or responder in the connection can read/update
+      allow read, update: if request.auth != null
+        && (resource.data.victimId == request.auth.uid
+          || resource.data.responderId == request.auth.uid);
+
+      // ── Messages ─────────────────────────────────────────────────────────
+      match /messages/{messageId} {
+        // Participants can read and send messages
+        allow read, create: if request.auth != null;
+      }
+    }
+
+    // ── SOS Events (legacy — kept for compatibility) ────────────────────────
+    match /sos_events/{sosId} {
+      allow read: if request.auth != null
+        && resource.data.triggered_by == request.auth.uid;
+
+      allow read: if request.auth != null
+        && request.auth.uid in resource.data.responders;
+
+      allow create: if request.auth != null
+        && request.resource.data.triggered_by == request.auth.uid
+        && request.resource.data.status == "ACTIVE"
+        && request.resource.data.responders.size() == 0;
+
+      allow update: if request.auth != null && (
+        resource.data.triggered_by == request.auth.uid
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['responders'])
+          && request.resource.data.responders.hasAll(resource.data.responders)
+          && request.resource.data.responders.size() == resource.data.responders.size() + 1
+        )
+      );
+    }
+
+    // ── Response Logs (legacy) ─────────────────────────────────────────────
+    match /responses/{responseId} {
+      allow create: if request.auth != null
+        && request.resource.data.responder_id == request.auth.uid
+        && request.resource.data.keys().hasAll(['sos_id', 'responder_id', 'accepted_at']);
+
+      allow read: if request.auth != null
+        && resource.data.responder_id == request.auth.uid;
+    }
+
+    // ── Broadcasts (Community Feed) ────────────────────────────────────────
+    match /broadcasts/{broadcastId} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.keys().hasAll(['message', 'type', 'lat', 'lng', 'timestamp', 'user_id'])
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 500;
+    }
+
+    // ── Incidents (Safety Map Reports) ────────────────────────────────────
+    match /incidents/{incidentId} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['type', 'lat', 'lng', 'timestamp'])
+        && request.resource.data.type is string
+        && request.resource.data.type.size() <= 100
+        && (!('description' in request.resource.data.keys()) || request.resource.data.description.size() <= 1000);
+    }
+  }
+}

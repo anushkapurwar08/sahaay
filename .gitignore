@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Build outputs
+functions/lib/
+client/build/
+client/.dart_tool/
+client/android/.gradle/
+client/android/.kotlin/
+client/android/local.properties
+client/build_web_error.txt
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Env
+.env
+.env.*
+
+# Logs
+*.log

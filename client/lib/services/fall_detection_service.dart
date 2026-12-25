@@ -4,7 +4,8 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'fall_detector.dart';
 
 /// Listens to the phone's accelerometer and reports falls.
-/// Only runs while the app is open on screen.
+/// Used by the home screen while the app is open, and by [FallWatchTask] in its
+/// own isolate when it is not.
 class FallDetectionService {
   static final FallDetectionService _instance =
       FallDetectionService._internal();
@@ -14,8 +15,9 @@ class FallDetectionService {
   final _detector = FallDetector();
   StreamSubscription<AccelerometerEvent>? _sub;
 
+  /// Does nothing if it is already listening.
   void start({required VoidCallback onFall}) {
-    stop();
+    if (_sub != null) return;
     _sub = accelerometerEventStream(
       samplingPeriod: SensorInterval.gameInterval, // about 50 readings a second
     ).listen(

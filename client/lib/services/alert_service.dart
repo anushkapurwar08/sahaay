@@ -58,6 +58,15 @@ class AlertService {
     });
   }
 
+  // ─── Is an alert still going? ─────────────────────────────────────────────
+
+  Future<bool> isOpen(String alertId) async {
+    final doc = await _db.collection('alerts').doc(alertId).get();
+    if (!doc.exists) return false;
+    final status = Alert.fromDoc(doc).status;
+    return status == AlertStatus.active || status == AlertStatus.connected;
+  }
+
   // ─── Watch victim's active alert ──────────────────────────────────────────
 
   Stream<Alert?> watchMyActiveAlert() {

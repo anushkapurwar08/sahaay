@@ -96,4 +96,41 @@ class NotificationService {
       ),
     );
   }
+
+  // ── Fall noticed while the app is closed ──────────────────────────────────
+  Future<void> showFallCheck({required int seconds}) => _showFall(
+        '⚠️ Did you fall?',
+        'Tap to answer. Sending an SOS in $seconds seconds.',
+      );
+
+  Future<void> cancelFallCheck() => _plugin.cancel(_fallId);
+
+  Future<void> showFallSosSent() => _showFall(
+        '🚨 SOS sent after a fall',
+        'Tap to call 112, or to cancel the SOS.',
+      );
+
+  Future<void> showFallSosFailed() => _showFall(
+        '⚠️ Your SOS may not have been sent',
+        'Open Sahaay to try again, or call 112.',
+      );
+
+  static const _fallId = 3;
+
+  Future<void> _showFall(String title, String body) => _plugin.show(
+        _fallId,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _sosChannelId, _sosChannelName,
+            importance: Importance.max,
+            priority: Priority.max,
+            category: AndroidNotificationCategory.alarm,
+            visibility: NotificationVisibility.public,
+          ),
+          iOS: DarwinNotificationDetails(
+              presentAlert: true, presentBadge: false, presentSound: true),
+        ),
+      );
 }

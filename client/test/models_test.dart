@@ -35,7 +35,7 @@ void main() {
       final user = SahaayUser.fromMap('user-empty', {});
 
       expect(user.userId, 'user-empty');
-      expect(user.name, '');
+      expect(user.name, 'Anonymous');
       expect(user.phoneNumber, '');
       expect(user.profilePhotoUrl, isNull);
       expect(user.location.latitude, 0);
@@ -60,7 +60,7 @@ void main() {
         'last_active': null,
       });
 
-      expect(user.name, '');
+      expect(user.name, 'Anonymous');
       expect(user.phoneNumber, '');
       expect(user.profilePhotoUrl, isNull);
       expect(user.location, const GeoPoint(0, 0));

@@ -14,7 +14,7 @@ I started it after needing urgent help on a public road, with no quick way to re
 - **Auto-expiry:** old alerts are closed by a check that runs every 5 minutes
 
 ## How it works
-The app is built in Flutter. When someone sends an SOS, a Firebase Cloud Function searches by geohash for helpers in range, checks the exact distance, and sends push notifications.
+The app is built in Flutter. When someone sends an SOS, a Firebase Cloud Function searches by geohash for helpers in range, checks the exact distance, and sends push notifications, so helpers are reached even when their app is closed. It uses each phone's last location from the past 24 hours.
 
 Fall detection looks for three things in a row: free fall, a hard impact, then lying still at a different angle. The thresholds have not been tuned on real falls yet.
 
@@ -39,6 +39,11 @@ flutter pub get
 flutter run
 ```
 You need your own Firebase project and Google Maps key.
+
+Push alerts only work once the server part is live:
+```bash
+firebase deploy --only functions,firestore
+```
 
 ## Status
 A working prototype.

@@ -8,7 +8,7 @@
     "logs": "firebase functions:log",
     "test": "jest"
   },
-  "engines": { "node": "18" },
+  "engines": { "node": "22" },
   "main": "lib/index.js",
   "dependencies": {
     "firebase-admin": "^11.10.1",

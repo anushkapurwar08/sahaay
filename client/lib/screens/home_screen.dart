@@ -7,12 +7,14 @@ import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/sos_service.dart';
 import '../services/alert_service.dart';
+import '../services/fall_detection_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../models/models.dart';
 import '../data/safety_data.dart';
 import '../data/hotspot_data.dart';
 import 'connection_screen.dart';
+import 'fall_countdown_dialog.dart';
 import 'responder_Screen.dart';
 
 enum SosState { idle, sending, searching, active }
@@ -56,6 +58,10 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Heatmap toggle ────────────────────────────────────────────────────────
   bool _showHeatmap = false;
 
+  // ── Fall detection ────────────────────────────────────────────────────────
+  bool _fallDetectionOn = true;
+  bool _fallDialogOpen = false;
+
   // ── Notification tracking (avoid duplicate notifs) ────────────────────────
   int _lastKnownConnectionCount = 0;
 
@@ -77,14 +83,51 @@ class _HomeScreenState extends State<HomeScreen>
     _initAnimations();
     _initLocation();
     _subscribeNearbyAlerts();
+    _startFallDetection();
   }
 
-  // ── App lifecycle: resume after 112 call ──────────────────────────────────
+  // ── App lifecycle: resume after 112 call, pause the accelerometer ─────────
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _appMode == AppMode.alert) {
       _initLocation(); // refresh map position after returning from dialler
     }
+    if (state == AppLifecycleState.resumed) {
+      _startFallDetection();
+    } else if (state == AppLifecycleState.paused) {
+      FallDetectionService().stop();
+    }
+  }
+
+  // ── Fall detection: ask first, then send the same SOS as the button ───────
+  void _startFallDetection() {
+    if (_fallDetectionOn) FallDetectionService().start(onFall: _onFallDetected);
+  }
+
+  void _toggleFallDetection() {
+    setState(() => _fallDetectionOn = !_fallDetectionOn);
+    if (_fallDetectionOn) {
+      _startFallDetection();
+    } else {
+      FallDetectionService().stop();
+    }
+    _showSnack(_fallDetectionOn
+        ? 'Fall detection is on while Sahaay is open'
+        : 'Fall detection is off');
+  }
+
+  Future<void> _onFallDetected() async {
+    if (!mounted || _fallDialogOpen || _sosState != SosState.idle) return;
+    _fallDialogOpen = true;
+    final sendSos = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black87,
+      builder: (_) => const FallCountdownDialog(),
+    );
+    _fallDialogOpen = false;
+    if (!mounted || sendSos != true || _sosState != SosState.idle) return;
+    await _fireSos();
   }
 
   void _initAnimations() {
@@ -612,6 +655,14 @@ class _HomeScreenState extends State<HomeScreen>
               right: 16,
               bottom: 180,
               child: _buildHeatmapToggle(),
+            ),
+
+          // ── Fall detection toggle (calm mode only) ────────────────────
+          if (!isAlert)
+            Positioned(
+              left: 16,
+              bottom: 320,
+              child: _buildFallToggle(),
             ),
         ],
       ),
@@ -1173,6 +1224,33 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  Widget _buildFallToggle() {
+    final color = _fallDetectionOn ? Colors.white : const Color(0xFF0F172A);
+    return GestureDetector(
+      onTap: _toggleFallDetection,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: _fallDetectionOn ? const Color(0xFF16A34A) : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8)
+          ],
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.sensors_rounded, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(
+            _fallDetectionOn ? 'Fall alert on' : 'Fall alert off',
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: color),
+          ),
+        ]),
+      ),
+    );
+  }
+
   String _liveDistanceLabel(String responderId) {
     final loc = _responderLocations[responderId];
     if (loc == null || _currentPosition == null) return 'Nearby';
@@ -1213,6 +1291,7 @@ class _HomeScreenState extends State<HomeScreen>
     _holdTimer?.cancel();
     _cancelWindowTimer?.cancel();
     LocationService().stopPeriodicUpdates();
+    FallDetectionService().stop();
     super.dispose();
   }
 

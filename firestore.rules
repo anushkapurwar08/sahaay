@@ -30,6 +30,14 @@ service cloud.firestore {
       allow read, update: if request.auth != null
         && resource.data.userId == request.auth.uid;
 
+      // A helper accepting may only add themselves to the count
+      allow update: if request.auth != null
+        && resource.data.status in ['active', 'connected']
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['responderCount', 'status'])
+        && request.resource.data.status == 'connected'
+        && request.resource.data.responderCount == resource.data.responderCount + 1;
+
       // All authenticated users can read active alerts (responder discovery)
       allow read: if request.auth != null;
 

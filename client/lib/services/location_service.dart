@@ -14,6 +14,11 @@ class LocationService {
 
   Position? get lastKnownPosition => _lastKnownPosition;
 
+  final _positions = StreamController<Position>.broadcast();
+
+  /// Every new position this phone reads.
+  Stream<Position> get positions => _positions.stream;
+
   // ─── Permission handling ───────────────────────────────────────────────────
 
   Future<bool> requestPermission() async {
@@ -45,10 +50,12 @@ class LocationService {
         timeLimit: const Duration(seconds: 10),
       );
       _lastKnownPosition = pos;
+      _positions.add(pos);
       return pos;
     } catch (_) {
       // Fall back to last known
-      return _lastKnownPosition ?? await Geolocator.getLastKnownPosition();
+      return _lastKnownPosition ??=
+          await Geolocator.getLastKnownPosition();
     }
   }
 
@@ -56,6 +63,7 @@ class LocationService {
 
   void startPeriodicUpdates() {
     _updateTimer?.cancel();
+    _pushLocationToFirestore(); // so this phone can be found straight away
     _updateTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
       await _pushLocationToFirestore();
     });
@@ -75,11 +83,11 @@ class LocationService {
 
     final geoPoint = GeoFirePoint(GeoPoint(pos.latitude, pos.longitude));
 
-    await FirebaseFirestore.instance.collection('users').doc(uid).update({
+    await FirebaseFirestore.instance.collection('users').doc(uid).set({
       'location': GeoPoint(pos.latitude, pos.longitude),
       'geohash': geoPoint.geohash,
       'last_active': FieldValue.serverTimestamp(),
-    });
+    }, SetOptions(merge: true));
   }
 
   // ─── One-shot push (call on foreground) ───────────────────────────────────

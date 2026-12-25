@@ -205,7 +205,7 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _showSosSentWhileClosed() async {
     if (!_appOnScreen || _sosState != SosState.idle) return;
     final id = await FallWatchService().takeSentSosId();
-    if (id == null || !await AlertService().isOpen(id)) return;
+    if (id == null || await AlertService().getOpenAlert(id) == null) return;
     if (!mounted || _sosState != SosState.idle) return;
     setState(() => _appMode = AppMode.alert);
     _applyMapStyle(true);
@@ -539,7 +539,8 @@ class _HomeScreenState extends State<HomeScreen>
       _resetSosState();
       _showSnack(result.wasDebounced
           ? 'Please wait 30s before triggering again'
-          : 'Failed to send SOS');
+          : 'SOS not sent to people nearby. Call 112, or check your '
+              'location and internet and try again.');
     }
   }
 

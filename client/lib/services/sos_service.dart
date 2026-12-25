@@ -25,6 +25,9 @@ class SosService {
       dial112();
       return SosTriggerResult.success(alertId);
     } catch (e) {
+      // Nothing was sent: still offer 112, and allow another try at once.
+      _lastSosTrigger = null;
+      dial112();
       return SosTriggerResult.error(e.toString());
     }
   }

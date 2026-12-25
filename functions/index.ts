@@ -7,6 +7,8 @@ import * as geofire from "geofire-common";
 
 admin.initializeApp();
 
+export { onAlertCreated, onConnectionCreated } from "./alerts";
+
 const db = admin.firestore();
 const messaging = admin.messaging();
 
@@ -168,7 +170,8 @@ export const triggerSos = onCall(
 );
 
 // ─── autoExpireSos ───────────────────────────────────────────────────────────
-// Runs every 5 minutes. Marks SOS events older than 30 minutes as EXPIRED.
+// Runs every 5 minutes. Closes SOS events older than 30 minutes and the app's
+// alerts older than 20.
 
 export const autoExpireSos = onSchedule(
   { schedule: "every 5 minutes", region: "asia-south1" },
@@ -187,6 +190,21 @@ export const autoExpireSos = onSchedule(
 
     await batch.commit();
     logger.info(`Expired ${stale.size} stale SOS events`);
+
+    const oldAlerts = await db.collection("alerts")
+      .where("status", "in", ["active", "connected"])
+      .where("createdAt", "<=", admin.firestore.Timestamp.fromMillis(
+        Date.now() - 20 * 60 * 1000))
+      .orderBy("createdAt", "desc")
+      .limit(500)
+      .get();
+
+    const alertBatch = db.batch();
+    oldAlerts.docs.forEach((doc) => {
+      alertBatch.update(doc.ref, { status: "expired" });
+    });
+    await alertBatch.commit();
+    logger.info(`Expired ${oldAlerts.size} old alerts`);
   }
 );
 

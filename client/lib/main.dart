@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'screens/main_shell.dart';
 import 'screens/sos_detail_screen.dart';
+import 'services/fall_watch_service.dart';
 import 'services/notification_service.dart';
 
 @pragma('vm:entry-point')
@@ -31,6 +32,7 @@ void main() async {
 
   // Init local notifications (single source of truth)
   await NotificationService().init();
+  FallWatchService().init();
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,

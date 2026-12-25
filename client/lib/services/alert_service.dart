@@ -58,6 +58,15 @@ class AlertService {
     });
   }
 
+  // ─── Is an alert still going? ─────────────────────────────────────────────
+
+  Future<bool> isOpen(String alertId) async {
+    final doc = await _db.collection('alerts').doc(alertId).get();
+    if (!doc.exists) return false;
+    final status = Alert.fromDoc(doc).status;
+    return status == AlertStatus.active || status == AlertStatus.connected;
+  }
+
   // ─── Watch victim's active alert ──────────────────────────────────────────
 
   Stream<Alert?> watchMyActiveAlert() {
@@ -104,14 +113,14 @@ class AlertService {
 
     // Fetch responder's user profile for name + phone
     final userDoc = await _db.collection('users').doc(uid).get();
-    final userData = userDoc.data() as Map<String, dynamic>? ?? {};
+    final userData = userDoc.data() ?? {};
     final responderName = userData['name'] as String? ?? 'Anonymous';
     final responderPhone =
         shareContact ? userData['phone_number'] as String? : null;
 
     // Fetch alert to get victimId
     final alertDoc = await _db.collection('alerts').doc(alertId).get();
-    final alertData = alertDoc.data() as Map<String, dynamic>? ?? {};
+    final alertData = alertDoc.data() ?? {};
     final victimId = alertData['userId'] as String? ?? '';
 
     // Check if this responder already responded

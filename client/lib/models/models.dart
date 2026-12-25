@@ -290,7 +290,7 @@ class SosEvent {
         'triggered_by': triggeredBy,
         'location': location,
         'timestamp': Timestamp.fromDate(timestamp),
-        'status': status.name,
+        'status': status.name.toUpperCase(), // what firestore.rules expects
         'responders': responders,
       };
 }

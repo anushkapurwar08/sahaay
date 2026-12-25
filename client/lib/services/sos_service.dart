@@ -22,7 +22,7 @@ class SosService {
 
     try {
       final alertId = await AlertService().createAlert();
-      _dial112();
+      dial112();
       return SosTriggerResult.success(alertId);
     } catch (e) {
       return SosTriggerResult.error(e.toString());
@@ -48,7 +48,8 @@ class SosService {
 
   // ─── Dial 112 ────────────────────────────────────────────────────────────
 
-  void _dial112() async {
+  /// Opens the dialler with 112 filled in. The user presses call.
+  Future<void> dial112() async {
     final uri = Uri(scheme: 'tel', path: '112');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);

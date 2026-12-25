@@ -1,18 +1,24 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/sos_service.dart';
 import '../services/alert_service.dart';
+import '../services/fall_detection_service.dart';
+import '../services/fall_messages.dart';
+import '../services/fall_watch_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../models/models.dart';
 import '../data/safety_data.dart';
 import '../data/hotspot_data.dart';
 import 'connection_screen.dart';
+import 'fall_countdown_dialog.dart';
+import 'fall_settings_sheet.dart';
 import 'responder_Screen.dart';
 
 enum SosState { idle, sending, searching, active }
@@ -56,6 +62,11 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Heatmap toggle ────────────────────────────────────────────────────────
   bool _showHeatmap = false;
 
+  // ── Fall detection ────────────────────────────────────────────────────────
+  FallMode _fallMode = FallMode.off; // until the saved choice is loaded
+  bool _appOnScreen = true;
+  bool _fallDialogOpen = false;
+
   // ── Notification tracking (avoid duplicate notifs) ────────────────────────
   int _lastKnownConnectionCount = 0;
 
@@ -75,16 +86,146 @@ class _HomeScreenState extends State<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initAnimations();
-    _initLocation();
+    // One permission prompt at a time: location first, then fall detection.
+    _initLocation().whenComplete(_offerAlwaysOnFallDetection);
     _subscribeNearbyAlerts();
+    _initFallDetection();
   }
 
-  // ── App lifecycle: resume after 112 call ──────────────────────────────────
+  // ── App lifecycle: resume after 112 call, pause the accelerometer ─────────
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _appMode == AppMode.alert) {
       _initLocation(); // refresh map position after returning from dialler
     }
+    if (state == AppLifecycleState.resumed) {
+      _appOnScreen = true;
+      _startFallDetection();
+      FallWatchService().tellService(appOpen: true);
+      _showSosSentWhileClosed();
+    } else if (state == AppLifecycleState.paused) {
+      _appOnScreen = false;
+      _startFallDetection();
+      FallWatchService().tellService(appOpen: false);
+    }
+  }
+
+  // ── Fall detection ────────────────────────────────────────────────────────
+  // This screen watches while the app is open. In "all the time" mode the
+  // service takes over when the app is closed or in the background.
+  Future<void> _initFallDetection() async {
+    FlutterForegroundTask.addTaskDataCallback(_onFallServiceMessage);
+    final mode = await FallWatchService().loadMode();
+    if (!mounted) return;
+    setState(() => _fallMode = mode);
+    _startFallDetection();
+    await _showSosSentWhileClosed();
+
+    if (mode == FallMode.always) {
+      // Android stops the service on a restart, so bring it back here.
+      final running = await FallWatchService().start();
+      if (!mounted) return;
+      if (running) {
+        FallWatchService().tellService(appOpen: _appOnScreen);
+      } else {
+        await _useFallMode(FallMode.whileOpen);
+        _showSnack('Fall detection now only works while Sahaay is open');
+      }
+    }
+  }
+
+  /// Asked once, the first time Sahaay is opened.
+  Future<void> _offerAlwaysOnFallDetection() async {
+    if (!mounted || _sosState != SosState.idle) return;
+    if (!await FallWatchService().shouldAsk() || !mounted) return;
+    await _turnOnAlways();
+  }
+
+  Future<void> _openFallSettings() async {
+    final mode = await showModalBottomSheet<FallMode>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => FallSettingsSheet(
+        current: _fallMode,
+        canRunWhenClosed: FallWatchService().canRunWhenClosed,
+      ),
+    );
+    if (!mounted || mode == null || mode == _fallMode) return;
+    if (mode == FallMode.always) {
+      await _turnOnAlways();
+    } else {
+      await _useFallMode(mode);
+    }
+  }
+
+  Future<void> _turnOnAlways() async {
+    final agreed = await showDialog<bool>(
+        context: context, builder: (_) => const FallPermissionDialog());
+    if (!mounted || agreed != true) return;
+
+    final allowed = await FallWatchService().requestPermissions();
+    final running = allowed && await FallWatchService().start();
+    if (!mounted) return;
+    if (!running) {
+      _showSnack('Sahaay needs location and notifications for this');
+      return;
+    }
+    await _useFallMode(FallMode.always);
+  }
+
+  Future<void> _useFallMode(FallMode mode) async {
+    setState(() => _fallMode = mode);
+    await FallWatchService().saveMode(mode);
+    if (mode != FallMode.always) await FallWatchService().stop();
+    _startFallDetection();
+  }
+
+  void _startFallDetection() {
+    if (_fallMode != FallMode.off && _appOnScreen) {
+      FallDetectionService().start(onFall: _onFallDetected);
+    } else {
+      FallDetectionService().stop();
+    }
+  }
+
+  void _onFallServiceMessage(Object message) {
+    if (!mounted) return;
+    if (message == FallMessage.serviceReady) {
+      FallWatchService().tellService(appOpen: _appOnScreen);
+    } else if (message == FallMessage.fell) {
+      _onFallDetected();
+    } else if (message == FallMessage.sosSent) {
+      _showSosSentWhileClosed();
+    }
+  }
+
+  /// Picks up an SOS the service sent, so it can be followed or cancelled here.
+  Future<void> _showSosSentWhileClosed() async {
+    if (!_appOnScreen || _sosState != SosState.idle) return;
+    final id = await FallWatchService().takeSentSosId();
+    if (id == null || !await AlertService().isOpen(id)) return;
+    if (!mounted || _sosState != SosState.idle) return;
+    setState(() => _appMode = AppMode.alert);
+    _applyMapStyle(true);
+    _followSos(id);
+    // Android does not let a closed app open the dialler, so do it now.
+    SosService().dial112();
+  }
+
+  Future<void> _onFallDetected() async {
+    if (!mounted || _fallDialogOpen || _sosState != SosState.idle) return;
+    _fallDialogOpen = true;
+    final sendSos = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black87,
+      builder: (_) => const FallCountdownDialog(),
+    );
+    _fallDialogOpen = false;
+    if (!mounted || sendSos != true || _sosState != SosState.idle) return;
+    await _fireSos();
   }
 
   void _initAnimations() {
@@ -393,31 +534,35 @@ class _HomeScreenState extends State<HomeScreen>
     if (!mounted) return;
 
     if (result.ok) {
-      setState(() {
-        _sosState = SosState.searching;
-        _activeSosId = result.sosId;
-        _inCancelWindow = true;
-      });
-      _startRipples();
-      _subscribeConnections(result.sosId!);
-
-      // After 3s move to "active" state
-      Future.delayed(const Duration(seconds: 3), () {
-        if (mounted && _sosState == SosState.searching) {
-          setState(() => _sosState = SosState.active);
-        }
-      });
-
-      // Cancel window closes after 5s
-      _cancelWindowTimer = Timer(const Duration(seconds: 5), () {
-        if (mounted) setState(() => _inCancelWindow = false);
-      });
+      _followSos(result.sosId!);
     } else {
       _resetSosState();
       _showSnack(result.wasDebounced
           ? 'Please wait 30s before triggering again'
           : 'Failed to send SOS');
     }
+  }
+
+  void _followSos(String sosId) {
+    setState(() {
+      _sosState = SosState.searching;
+      _activeSosId = sosId;
+      _inCancelWindow = true;
+    });
+    _startRipples();
+    _subscribeConnections(sosId);
+
+    // After 3s move to "active" state
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted && _sosState == SosState.searching) {
+        setState(() => _sosState = SosState.active);
+      }
+    });
+
+    // Cancel window closes after 5s
+    _cancelWindowTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _inCancelWindow = false);
+    });
   }
 
   Future<void> _cancelSos() async {
@@ -612,6 +757,14 @@ class _HomeScreenState extends State<HomeScreen>
               right: 16,
               bottom: 180,
               child: _buildHeatmapToggle(),
+            ),
+
+          // ── Fall detection toggle (calm mode only) ────────────────────
+          if (!isAlert)
+            Positioned(
+              left: 16,
+              bottom: 320,
+              child: _buildFallToggle(),
             ),
         ],
       ),
@@ -1173,6 +1326,39 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  Widget _buildFallToggle() {
+    final on = _fallMode != FallMode.off;
+    final color = on ? Colors.white : const Color(0xFF0F172A);
+    final label = switch (_fallMode) {
+      FallMode.always => 'Fall alert: always',
+      FallMode.whileOpen => 'Fall alert: app open',
+      FallMode.off => 'Fall alert: off',
+    };
+    return GestureDetector(
+      onTap: _openFallSettings,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: on ? const Color(0xFF16A34A) : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8)
+          ],
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.sensors_rounded, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: color),
+          ),
+        ]),
+      ),
+    );
+  }
+
   String _liveDistanceLabel(String responderId) {
     final loc = _responderLocations[responderId];
     if (loc == null || _currentPosition == null) return 'Nearby';
@@ -1213,6 +1399,8 @@ class _HomeScreenState extends State<HomeScreen>
     _holdTimer?.cancel();
     _cancelWindowTimer?.cancel();
     LocationService().stopPeriodicUpdates();
+    FallDetectionService().stop();
+    FlutterForegroundTask.removeTaskDataCallback(_onFallServiceMessage);
     super.dispose();
   }
 

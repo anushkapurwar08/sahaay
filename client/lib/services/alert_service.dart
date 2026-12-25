@@ -5,6 +5,11 @@ import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import 'location_service.dart';
+import 'nearby.dart';
+
+class NoLocationException implements Exception {
+  const NoLocationException();
+}
 
 class AlertService {
   static final AlertService _instance = AlertService._internal();
@@ -21,13 +26,15 @@ class AlertService {
 
   Future<String> createAlert() async {
     final pos = await LocationService().getCurrentPosition();
+    // Never guess: helpers would go to the wrong place.
+    if (pos == null) throw const NoLocationException();
     final alertRef = _db.collection('alerts').doc();
 
     await alertRef.set({
       'userId': _currentUserId,
       'location': GeoPoint(
-        pos?.latitude ?? 28.6139,
-        pos?.longitude ?? 77.2090,
+        pos.latitude,
+        pos.longitude,
       ),
       'status': AlertStatus.active.name,
       'createdAt': FieldValue.serverTimestamp(),
@@ -58,15 +65,6 @@ class AlertService {
     });
   }
 
-  // ─── Is an alert still going? ─────────────────────────────────────────────
-
-  Future<bool> isOpen(String alertId) async {
-    final doc = await _db.collection('alerts').doc(alertId).get();
-    if (!doc.exists) return false;
-    final status = Alert.fromDoc(doc).status;
-    return status == AlertStatus.active || status == AlertStatus.connected;
-  }
-
   // ─── Watch victim's active alert ──────────────────────────────────────────
 
   Stream<Alert?> watchMyActiveAlert() {
@@ -85,20 +83,56 @@ class AlertService {
 
   // ─── Watch nearby active alerts (responder side) ──────────────────────────
 
+  // Checks again whenever an alert changes or this phone moves.
   Stream<List<Alert>> watchNearbyAlerts() {
-    return _db
-        .collection('alerts')
-        .where('status', whereIn: [
-          AlertStatus.active.name,
-          AlertStatus.connected.name,
-        ])
-        .orderBy('createdAt', descending: true)
-        .limit(20)
-        .snapshots()
-        .map((s) => s.docs
-            .map(Alert.fromDoc)
-            .where((a) => a.userId != _currentUserId)
-            .toList());
+    List<Alert>? recent; // null until the first load
+    final subs = <StreamSubscription>[];
+    late final StreamController<List<Alert>> controller;
+
+    void emit() {
+      final here = LocationService().lastKnownPosition;
+      final alerts = recent;
+      if (here == null || alerts == null) return;
+      controller.add(nearbyAlerts(alerts,
+          lat: here.latitude, lng: here.longitude, now: DateTime.now()));
+    }
+
+    controller = StreamController(
+      onListen: () {
+        subs.add(LocationService().positions.listen((_) => emit()));
+        subs.add(_db
+            .collection('alerts')
+            .where('status', whereIn: [
+              AlertStatus.active.name,
+              AlertStatus.connected.name,
+            ])
+            .where('createdAt',
+                isGreaterThan: Timestamp.fromDate(
+                    DateTime.now().subtract(alertLifetime)))
+            .orderBy('createdAt', descending: true)
+            .limit(200)
+            .snapshots()
+            .listen((s) {
+          recent = s.docs
+              .map(Alert.fromDoc)
+              .where((a) => a.userId != _currentUserId)
+              .toList();
+          emit();
+        }, onError: controller.addError));
+      },
+      onCancel: () => Future.wait(subs.map((s) => s.cancel())),
+    );
+    return controller.stream;
+  }
+
+  /// The alert, or null if it is over.
+  Future<Alert?> getOpenAlert(String alertId) async {
+    final doc = await _db.collection('alerts').doc(alertId).get();
+    if (!doc.exists) return null;
+    final alert = Alert.fromDoc(doc);
+    final open = alert.status == AlertStatus.active ||
+        alert.status == AlertStatus.connected;
+    return open ? alert : null;
   }
 
   // ─── Submit response + auto-create connection (responder action) ──────────
@@ -196,6 +230,8 @@ class AlertService {
     return _db
         .collection('connections')
         .where('alertId', isEqualTo: alertId)
+        // The database rules only allow reading your own connections.
+        .where('victimId', isEqualTo: _currentUserId)
         .where('status', isEqualTo: ConnectionStatus.active.name)
         .snapshots()
         .map((s) => s.docs.map(Connection.fromDoc).toList());
@@ -265,6 +301,8 @@ class AlertService {
     final conns = await _db
         .collection('connections')
         .where('alertId', isEqualTo: alertId)
+        // The database rules only allow reading your own connections.
+        .where('victimId', isEqualTo: _currentUserId)
         .where('status', isEqualTo: ConnectionStatus.active.name)
         .get();
 

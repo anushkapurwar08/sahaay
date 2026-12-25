@@ -6,7 +6,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'screens/main_shell.dart';
-import 'screens/sos_detail_screen.dart';
+import 'screens/responder_Screen.dart';
+import 'services/alert_service.dart';
 import 'services/fall_watch_service.dart';
 import 'services/notification_service.dart';
 
@@ -91,13 +92,17 @@ class _SahaayAppState extends State<SahaayApp> {
         .set({'fcm_token': token}, SetOptions(merge: true));
   }
 
+  Future<void> _openAlert(String alertId) async {
+    final alert = await AlertService().getOpenAlert(alertId);
+    if (alert == null) return; // already over
+    _navigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => ResponderScreen(alert: alert)));
+  }
+
   void _handleTap(Map<String, dynamic> data) {
     if (data['type'] == 'SOS_ALERT') {
-      final sosId = data['sos_id'] as String?;
-      if (sosId != null) {
-        _navigatorKey.currentState?.push(
-            MaterialPageRoute(builder: (_) => SosDetailScreen(sosId: sosId)));
-      }
+      final alertId = data['alert_id'] as String?;
+      if (alertId != null) _openAlert(alertId);
     }
   }
 

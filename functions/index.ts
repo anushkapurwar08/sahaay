@@ -4,6 +4,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import * as geofire from "geofire-common";
+import { DATABASE_REGION } from "./alerts";
 
 admin.initializeApp();
 
@@ -299,7 +300,7 @@ export const signOut = onCall(
 // Firestore trigger: when a responder is added, notify the victim.
 
 export const onSosAccepted = onDocumentUpdated(
-  { document: "sos_events/{sosId}", region: "asia-south1" },
+  { document: "sos_events/{sosId}", region: DATABASE_REGION },
   async (event) => {
     if (!event.data) return;
 

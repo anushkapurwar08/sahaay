@@ -67,8 +67,15 @@ service cloud.firestore {
 
       // ── Messages ─────────────────────────────────────────────────────────
       match /messages/{messageId} {
-        // Participants can read and send messages
-        allow read, create: if request.auth != null;
+        // Only the two people in the SOS chat can read it, and send as themselves
+        function inConnection() {
+          let c = get(/databases/$(database)/documents/connections/$(connectionId)).data;
+          return request.auth.uid == c.victimId || request.auth.uid == c.responderId;
+        }
+
+        allow read: if request.auth != null && inConnection();
+        allow create: if request.auth != null && inConnection()
+          && request.resource.data.senderId == request.auth.uid;
       }
     }
 
@@ -114,6 +121,117 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['message', 'type', 'lat', 'lng', 'timestamp', 'user_id'])
         && request.resource.data.message is string
         && request.resource.data.message.size() <= 500;
+    }
+
+    // ── Community posts ────────────────────────────────────────────────────
+    // The name shown on a post: "Anonymous", or one made from the user's id.
+    function validHandle(d) {
+      return d.isAnonymous is bool
+        && d.authorHandle == (d.isAnonymous ? 'Anonymous' : 'u/' + request.auth.uid[0:8]);
+    }
+
+    function validText(text) {
+      return text is string && text.size() > 0 && text.size() <= 5000;
+    }
+
+    match /posts/{postId} {
+      // Anyone signed in can read the feed
+      allow read: if request.auth != null;
+
+      // Post only as yourself, with the counters at zero
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['communityId', 'communityHandle', 'authorId',
+          'authorHandle', 'content', 'isAnonymous', 'sameCount', 'commentCount', 'createdAt'])
+        && request.resource.data.authorId == request.auth.uid
+        && validHandle(request.resource.data)
+        && validText(request.resource.data.content)
+        && request.resource.data.communityId is string
+        && request.resource.data.communityHandle is string
+        && request.resource.data.sameCount == 0
+        && request.resource.data.commentCount == 0
+        && request.resource.data.createdAt == request.time;
+
+      function reaction() {
+        return /databases/$(database)/documents/posts/$(postId)/experienced/$(request.auth.uid);
+      }
+
+      // "Experienced the same" moves by one, together with your own reaction
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sameCount'])
+        && ((request.resource.data.sameCount == resource.data.sameCount + 1
+            && !exists(reaction()) && existsAfter(reaction()))
+          || (request.resource.data.sameCount == resource.data.sameCount - 1
+            && exists(reaction()) && !existsAfter(reaction())));
+
+      // The comment counter only goes up by one
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount'])
+        && request.resource.data.commentCount == resource.data.commentCount + 1;
+
+      // Your own reaction, which only you can see
+      match /experienced/{userId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['userId', 'at'])
+          && request.resource.data.userId == userId;
+      }
+
+      match /comments/{commentId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null
+          && request.resource.data.keys().hasOnly(['postId', 'communityId', 'authorId',
+            'authorHandle', 'content', 'isAnonymous', 'createdAt'])
+          && request.resource.data.postId == postId
+          && request.resource.data.communityId is string
+          && request.resource.data.authorId == request.auth.uid
+          && validHandle(request.resource.data)
+          && validText(request.resource.data.content)
+          && request.resource.data.createdAt == request.time;
+      }
+    }
+
+    // ── Chats started from a post ──────────────────────────────────────────
+    match /conversations/{conversationId} {
+      // Only the two people in it
+      allow read: if request.auth != null
+        && request.auth.uid in resource.data.participantIds;
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['participantIds', 'participantHandles',
+          'initiatedFromPostId', 'postContentPreview', 'lastMessage', 'lastMessageAt'])
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() == 2
+        && request.resource.data.participantIds[0] == request.auth.uid
+        && request.resource.data.participantIds[1] is string
+        && request.resource.data.participantIds[1] != request.auth.uid
+        && request.resource.data.participantHandles.keys().hasOnly(request.resource.data.participantIds)
+        && request.resource.data.participantHandles[request.auth.uid] == 'u/' + request.auth.uid[0:8]
+        && request.resource.data.lastMessage == ''
+        && request.resource.data.lastMessageAt == request.time;
+
+      // Sending a message updates the preview, nothing else
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.participantIds
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['lastMessage', 'lastMessageAt'])
+        && validText(request.resource.data.lastMessage)
+        && request.resource.data.lastMessageAt == request.time;
+
+      match /messages/{messageId} {
+        function inConversation() {
+          return request.auth != null && request.auth.uid in
+            get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        }
+
+        allow read: if inConversation();
+        allow create: if inConversation()
+          && request.resource.data.keys().hasOnly(['conversationId', 'senderId', 'text', 'createdAt'])
+          && request.resource.data.conversationId == conversationId
+          && request.resource.data.senderId == request.auth.uid
+          && validText(request.resource.data.text)
+          && request.resource.data.createdAt == request.time;
+      }
     }
 
     // ── Incidents (Safety Map Reports) ────────────────────────────────────

@@ -7,6 +7,12 @@ import * as geofire from "geofire-common";
 
 export const RADIUS_M = 500;
 
+/**
+ * Functions that react to the database must run near it. Sahaay's database is
+ * in "nam5" (US), whose functions region is us-central1.
+ */
+export const DATABASE_REGION = "us-central1";
+
 /** Phones only report location while Sahaay runs, so allow an older one. */
 export const LOCATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -61,7 +67,7 @@ function push(title: string, body: string, channelId: string) {
 // Someone sent an SOS: tell people within 500 m, even if their app is closed.
 
 export const onAlertCreated = onDocumentCreated(
-  { document: "alerts/{alertId}", region: "asia-south1" },
+  { document: "alerts/{alertId}", region: DATABASE_REGION },
   async (event) => {
     const alert = event.data?.data();
     if (!alert?.location || alert.status !== "active") return;
@@ -109,7 +115,7 @@ export const onAlertCreated = onDocumentCreated(
 // A helper accepted: tell the person who asked.
 
 export const onConnectionCreated = onDocumentCreated(
-  { document: "connections/{connectionId}", region: "asia-south1" },
+  { document: "connections/{connectionId}", region: DATABASE_REGION },
   async (event) => {
     const connection = event.data?.data();
     if (!connection?.victimId) return;
